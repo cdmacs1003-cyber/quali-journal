@@ -1,0 +1,69 @@
+# Verification only. Use the trigger's commit and its first parent, never a moving branch.
+# Both steps use the same pinned Python 3.11 Bookworm image (includes Git).
+timeout: 300s
+options:
+  logging: CLOUD_LOGGING_ONLY
+
+steps:
+  - id: council-regression
+    name: docker.io/library/python@sha256:44a0a52367a650db49c0a09d2ecf3abf3940061538a3ec6ae456ba251bd3b149
+    entrypoint: python3
+    env:
+      - 'EXPECTED_COMMIT=$COMMIT_SHA'
+      - GIT_TERMINAL_PROMPT=0
+    args:
+      - -I
+      - -B
+      - -c
+      - |
+        import json, os, re, subprocess, sys
+        from pathlib import Path
+
+        def git(*args):
+            return subprocess.check_output(
+                ["git", "--no-optional-locks", *args], text=True, timeout=60
+            ).strip()
+
+        head = os.environ["EXPECTED_COMMIT"]
+        if not re.fullmatch("[0-9a-f]{40}", head) or git("rev-parse", "HEAD") != head:
+            sys.exit("HOLD: unverified checkout")
+
+        # GitHub triggers can supply a shallow clone. Fetch only the pinned history.
+        if git("rev-parse", "--is-shallow-repository") == "true":
+            git("fetch", "--no-tags", "--depth=2",
+                "https://github.com/cdmacs1003-cyber/quali-journal.git", head)
+        base = git("rev-parse", "--verify", "HEAD^1")
+        ledger = "tools/council_quality/checks.json"
+        git("cat-file", "-e", base + ":" + ledger)
+        print("Council checkout", head, "baseline", base, flush=True)
+
+        check = subprocess.run(
+            [sys.executable, "-I", "-B", "-X", "utf8", "tools/council_quality/run.py",
+             "check", "--ci", "--base", base, "--json"],
+            stdout=subprocess.PIPE, timeout=150
+        )
+        report = json.loads(check.stdout)
+        print("Council", report["status"], "exit", check.returncode,
+              "issue", report.get("issue"), "failed", report.get("failed", []), flush=True)
+        if check.returncode:
+            sys.exit(check.returncode)
+
+        # A zero exit alone cannot admit missing, duplicated or stale results.
+        ids = sorted(json.loads(Path(ledger).read_bytes()))
+        edition = report["edition"]
+        if not (report["status"] == "PASS" and not report.get("issue")
+                and not report["issues"] and not report["unresolved"] and not report["failed"]
+                and edition["commit"] == head and edition["previous"] == base
+                and len(ids) >= 57 and report["counts"] == {"PASS": len(ids)}
+                and ids == report["required"] == report["executed"] == report["matched"]
+                and ids == sorted(report["rows"])
+                and all(v["status"] == "PASS" and "actual" in v for v in report["rows"].values())):
+            sys.exit("HOLD: incomplete or inconsistent Council results")
+        git("diff", "--quiet", "HEAD", "--", "admin", "tools/council_quality", "cloudbuild.yaml")
+        print("Council verified", len(ids), "registered, executed and matched")
+
+  - id: council-selftest
+    waitFor: [council-regression]
+    name: docker.io/library/python@sha256:44a0a52367a650db49c0a09d2ecf3abf3940061538a3ec6ae456ba251bd3b149
+    entrypoint: python3
+    args: ['-I', '-B', '-X', 'utf8', 'tools/council_quality/selftest.py', '--ci']
