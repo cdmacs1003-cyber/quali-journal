@@ -1,0 +1,92 @@
+name: Council no-deploy acceptance
+
+on:
+  push:
+    branches:
+      - ci/council-regression-20261218
+
+permissions:
+  contents: read
+
+jobs:
+  clean:
+    name: Clean control
+    uses: ./.github/workflows/council-gate.yml
+  recurrence:
+    name: Recurrence
+    uses: ./.github/workflows/council-gate.yml
+    with:
+      sample: recurrence
+  omission:
+    name: Execution omitted
+    uses: ./.github/workflows/council-gate.yml
+    with:
+      sample: omission
+  removed:
+    name: Registration removed
+    uses: ./.github/workflows/council-gate.yml
+    with:
+      sample: removed
+  deploy_clean:
+    name: Deploy condition (clean, no cloud access)
+    needs: clean
+    if: needs.clean.result == 'success' && needs.clean.outputs.admitted == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 2
+    permissions: {}
+    steps:
+      - run: echo 'Passed the deployment condition. No cloud action.'
+  deploy_recurrence:
+    name: Deploy condition (recurrence, no cloud access)
+    needs: recurrence
+    if: needs.recurrence.result == 'success' && needs.recurrence.outputs.admitted == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 2
+    permissions: {}
+    steps:
+      - run: echo 'Passed the deployment condition. No cloud action.'
+  deploy_omission:
+    name: Deploy condition (omission, no cloud access)
+    needs: omission
+    if: needs.omission.result == 'success' && needs.omission.outputs.admitted == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 2
+    permissions: {}
+    steps:
+      - run: echo 'Passed the deployment condition. No cloud action.'
+  deploy_removed:
+    name: Deploy condition (removed, no cloud access)
+    needs: removed
+    if: needs.removed.result == 'success' && needs.removed.outputs.admitted == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 2
+    permissions: {}
+    steps:
+      - run: echo 'Passed the deployment condition. No cloud action.'
+  attest:
+    name: Verify all four outcomes without deploying
+    needs: [clean, recurrence, omission, removed, deploy_clean, deploy_recurrence, deploy_omission, deploy_removed]
+    if: always()
+    runs-on: ubuntu-latest
+    permissions: {}
+    timeout-minutes: 3
+    steps:
+      - name: Compare admission and job results
+        env:
+          RESULTS: ${{ toJSON(needs) }}
+        run: |
+          python3 -I -B - <<'PY'
+          import json, os
+          results = json.loads(os.environ["RESULTS"])
+          for name in ("clean", "recurrence", "omission", "removed"):
+              job = results[name]
+              admitted = job.get("outputs", {}).get("admitted") == "true"
+              downstream = results["deploy_" + name]["result"]
+              print(name, job["result"], "admitted", admitted, "downstream", downstream, flush=True)
+              if downstream != ("success" if name == "clean" else "skipped"):
+                  raise SystemExit("Deployment condition did not enforce the gate")
+              expected = ("success", True) if name == "clean" else ("failure", False)
+              if (job["result"], admitted) != expected:
+                  raise SystemExit("Incorrect gate outcome")
+          print("One clean admission, three blocked admissions. No deployment action requested.")
+          PY

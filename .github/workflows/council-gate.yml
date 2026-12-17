@@ -1,0 +1,104 @@
+name: Council deployment gate
+
+on:
+  workflow_call:
+    inputs:
+      sample:
+        type: string
+        required: false
+        default: clean
+    outputs:
+      admitted:
+        value: ${{ jobs.admission.outputs.admitted }}
+      verdict:
+        value: ${{ jobs.check.outputs.verdict }}
+
+permissions:
+  contents: read
+
+jobs:
+  check:
+    name: Check registered cases
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    outputs:
+      verdict: ${{ steps.evaluate.outputs.verdict }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - name: Prepare a negative sample only on the proof branch
+        if: inputs.sample != 'clean'
+        env:
+          SAMPLE: ${{ inputs.sample }}
+          PROOF_HOST: ${{ runner.environment }}
+        run: python -I -B -X utf8 tools/council_quality/proof_fixture.py "$SAMPLE"
+      - name: Run every Council check
+        id: evaluate
+        shell: bash
+        env:
+          QLIB_COUNCIL_BASE: ${{ github.event.pull_request.base.sha || github.event.before }}
+        run: |
+          set -euo pipefail
+          if [[ -z "${QLIB_COUNCIL_BASE:-}" || "$QLIB_COUNCIL_BASE" =~ ^0+$ ]]; then
+            export QLIB_COUNCIL_BASE="$(git rev-parse HEAD^)"
+          fi
+          echo "Checkout $(git rev-parse HEAD) and baseline $QLIB_COUNCIL_BASE"
+          rc=0
+          python -I -B -X utf8 tools/council_quality/run.py check --ci > "$RUNNER_TEMP/council.json" || rc=$?
+          cat "$RUNNER_TEMP/council.json"
+          echo "Council exit code $rc"
+          python -I -B -X utf8 - "$RUNNER_TEMP/council.json" "$rc" <<'PY'
+          import json, os, sys
+          from pathlib import Path
+          data = json.loads(Path(sys.argv[1]).read_bytes())
+          code = int(sys.argv[2])
+          if data.get("status") != {0:"PASS", 2:"HOLD", 3:"FAIL"}.get(code, "INVALID"):
+              raise SystemExit("Unexpected result")
+          if code == 0 and (data.get("issues") or data.get("failed") or data.get("incomplete")
+                            or not data["required_count"] == data["executed_count"] == data["matched_count"]
+                            or data["required_count"] < 57):
+              raise SystemExit("Incomplete coverage")
+          marker = data.get("issue") or (",".join(data.get("failed", [])) or data["status"])
+          if not marker or not all(c.isalnum() or c in "_-," for c in marker):
+              raise SystemExit("Invalid label")
+          with open(os.environ["GITHUB_OUTPUT"], "a", encoding="utf-8") as f:
+              print("verdict=" + marker, file=f)
+          PY
+          exit "$rc"
+      - name: Verify why the negative case stopped the gate
+        if: failure() && inputs.sample != 'clean' && steps.evaluate.outcome == 'failure'
+        env:
+          SAMPLE: ${{ inputs.sample }}
+          MARKER: ${{ steps.evaluate.outputs.verdict }}
+        run: |
+          python3 -I -B - <<'PY'
+          import os
+          expected = {"recurrence": "F13-policy-replay", "omission": "COVERAGE_LOST",
+                      "removed": "INCOMPLETE_CHECKS"}[os.environ["SAMPLE"]]
+          if expected not in os.environ["MARKER"].split(","):
+              raise SystemExit("Unexpected failure reason")
+          print("Confirmed block", os.environ["SAMPLE"], expected)
+          PY
+
+  admission:
+    name: Deployment admission
+    needs: check
+    runs-on: ubuntu-latest
+    timeout-minutes: 3
+    permissions: {}
+    outputs:
+      admitted: ${{ steps.pass.outputs.admitted }}
+    steps:
+      - name: Allow the dependent job only after a clean check
+        id: pass
+        env:
+          VERDICT: ${{ needs.check.outputs.verdict }}
+        run: |
+          test "$VERDICT" = PASS
+          echo 'admitted=true' >> "$GITHUB_OUTPUT"
+          echo 'Council gate passed. No deployment in this job.'

@@ -6,16 +6,59 @@ on:
     paths:
       - "admin/**"
       - "tests/**"
+      - "tools/council_quality/**"
+      - "tools/ai_vv6/**"
+      - ".github/workflows/council-gate.yml"
+      - ".github/workflows/ci-deploy-prod.yml"
       - ".github/workflows/ci-test-admin.yml"
   pull_request:
     branches: [ main ]
-    paths:
-      - "admin/**"
-      - "tests/**"
-      - ".github/workflows/ci-test-admin.yml"
 
 jobs:
+  council-regression:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    outputs:
+      admin_scope: ${{ steps.coverage.outputs.admin_scope }}
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - name: Verify all Council checks before proceeding
+        id: coverage
+        env:
+          QLIB_COUNCIL_BASE: ${{ github.event.pull_request.base.sha || github.event.before }}
+        run: |
+          set -euo pipefail
+          if [[ -z "$QLIB_COUNCIL_BASE" || "$QLIB_COUNCIL_BASE" =~ ^0+$ ]]; then
+            export QLIB_COUNCIL_BASE="$(git rev-parse HEAD^)"
+          fi
+          python -I -B -X utf8 tools/council_quality/run.py check --ci
+          # Council covers every main PR. Service tests keep their path filter.
+          scope=true
+          if [ "$GITHUB_EVENT_NAME" = pull_request ]; then
+            if git diff --quiet "$QLIB_COUNCIL_BASE" HEAD -- admin/ tests/ tools/council_quality/ tools/ai_vv6/ .github/workflows/council-gate.yml .github/workflows/ci-deploy-prod.yml .github/workflows/ci-test-admin.yml; then
+              scope=false
+            else
+              diff_status=$?
+              if [ "$diff_status" != 1 ]; then
+                exit "$diff_status"
+              fi
+            fi
+          fi
+          echo "admin_scope=$scope" >> "$GITHUB_OUTPUT"
+      - name: Exercise registration and reappearance in isolated copies
+        run: python -I -B -X utf8 tools/council_quality/selftest.py --ci
+
   test-admin:
+    needs: council-regression
+    if: needs.council-regression.outputs.admin_scope == 'true'
     runs-on: ubuntu-latest
 
     permissions:
@@ -78,7 +121,3 @@ jobs:
           # 표준 리뷰 A1 Gate 상태머신 검증용 pytest
           # 위치: admin/tests/test_standards_reviews_a1_state_machine.py
           python -m pytest -q tests/test_standards_reviews_a1_state_machine.py -vv
-
-
-
-
