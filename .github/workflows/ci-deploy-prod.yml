@@ -27,7 +27,14 @@ env:
   CLOUD_SQL_INSTANCE: quali-pg
 
 jobs:
+  council-regression:
+    permissions:
+      contents: read
+    uses: ./.github/workflows/council-gate.yml
+
   deploy:
+    needs: council-regression
+    if: needs.council-regression.result == 'success' && needs.council-regression.outputs.admitted == 'true'
     runs-on: ubuntu-latest
 
     environment:
@@ -98,7 +105,7 @@ jobs:
           echo "IMAGE=$IMAGE" >> "$GITHUB_OUTPUT"
 
       # 5) Cloud Run에 이미지 배포
-      - name: Deploy to Cloud Run (image)
+      - name: Deploy to production (Cloud Run image)
         id: deploy
         uses: google-github-actions/deploy-cloudrun@v2
         with:
@@ -169,7 +176,7 @@ jobs:
           done
           echo "Smoke OK"
 
-      - name: Smoke tests (/api/standards/reviews)
+      - name: Run reviews JSON schema smoke (/api/standards/reviews)
         run: |
           set -e
           URL="${{ steps.url.outputs.URL }}"

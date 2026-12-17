@@ -1,0 +1,115 @@
+name: Council deployment gate
+
+on:
+  workflow_call:
+    inputs:
+      sample:
+        type: string
+        required: false
+        default: clean
+    outputs:
+      admitted:
+        value: ${{ jobs.admission.outputs.admitted }}
+      exit_code:
+        value: ${{ jobs.check.outputs.exit_code }}
+      verdict:
+        value: ${{ jobs.check.outputs.verdict }}
+
+permissions:
+  contents: read
+
+jobs:
+  check:
+    name: Check registered cases
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    outputs:
+      exit_code: ${{ steps.evaluate.outputs.exit_code }}
+      verdict: ${{ steps.evaluate.outputs.verdict }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - name: Inject a single fault on a disposable PR runner
+        if: inputs.sample != 'clean'
+        env:
+          SAMPLE: ${{ inputs.sample }}
+          PROOF_HOST: ${{ runner.environment }}
+        run: python -I -B -X utf8 tools/council_quality/proof_fixture.py "$SAMPLE"
+      - name: Run every Council check
+        id: evaluate
+        shell: bash
+        env:
+          SAMPLE: ${{ inputs.sample }}
+          QLIB_COUNCIL_BASE: ${{ github.event.pull_request.base.sha || github.event.before }}
+        run: |
+          set -euo pipefail
+          if [[ -z "${QLIB_COUNCIL_BASE:-}" || "$QLIB_COUNCIL_BASE" =~ ^0+$ ]]; then
+            export QLIB_COUNCIL_BASE="$(git rev-parse HEAD^)"
+          fi
+          echo "Checkout $(git rev-parse HEAD) and baseline $QLIB_COUNCIL_BASE"
+          rc=0
+          python -I -B -X utf8 tools/council_quality/run.py check --ci > "$RUNNER_TEMP/council.json" || rc=$?
+          cat "$RUNNER_TEMP/council.json"
+          echo "Council exit code $rc"
+          # Normal callers, including deploy, always propagate a failing exit code.
+          if [[ "$SAMPLE" == clean && "$rc" -ne 0 ]]; then
+            exit "$rc"
+          fi
+          python -I -B -X utf8 - "$RUNNER_TEMP/council.json" "$rc" <<'PY'
+          import json, os, sys
+          from pathlib import Path
+          data = json.loads(Path(sys.argv[1]).read_bytes())
+          code = int(sys.argv[2])
+          sample = os.environ["SAMPLE"]
+          expected = {
+              "clean": (0, "PASS", "PASS"),
+              "recurrence": (3, "FAIL", "F13-policy-replay"),
+              "omission": (2, "HOLD", "COVERAGE_LOST"),
+              "removed": (2, "HOLD", "INCOMPLETE_CHECKS"),
+          }
+          wanted, status, reason = expected[sample]
+          if (code, data["status"]) != (wanted, status):
+              raise SystemExit("Unexpected exit code or verdict")
+          if code in (0, 3):
+              if (data["issues"] or data["incomplete"] or data.get("issue")
+                      or data["required_count"] != data["executed_count"]
+                      or data["required_count"] < 57
+                      or data["matched_count"] + len(data["failed"]) != data["required_count"]
+                      or data["edition"]["commit"] != os.environ["GITHUB_SHA"]
+                      or data["edition"]["previous"] != os.environ["QLIB_COUNCIL_BASE"]):
+                  raise SystemExit("Incomplete coverage or wrong checkout")
+          if code == 0 and (data["failed"] or data["matched_count"] != data["required_count"]):
+              raise SystemExit("Clean checkout failed")
+          if code == 3 and reason not in data["failed"]:
+              raise SystemExit("Recurrence was not detected")
+          if code == 2 and data.get("issue") != reason:
+              raise SystemExit("Unexpected hold reason")
+          print("Verified", sample, code, status, reason)
+          with open(os.environ["GITHUB_OUTPUT"], "a", encoding="utf-8") as f:
+              print("exit_code=" + str(code), file=f)
+              print("verdict=" + status, file=f)
+          PY
+
+  admission:
+    name: Deployment admission
+    needs: check
+    if: needs.check.outputs.exit_code == '0' && needs.check.outputs.verdict == 'PASS'
+    runs-on: ubuntu-latest
+    timeout-minutes: 3
+    permissions: {}
+    outputs:
+      admitted: ${{ steps.pass.outputs.admitted }}
+    steps:
+      - name: Allow the dependent job only after a clean check
+        id: pass
+        env:
+          VERDICT: ${{ needs.check.outputs.verdict }}
+        run: |
+          test "$VERDICT" = PASS
+          echo 'admitted=true' >> "$GITHUB_OUTPUT"
+          echo 'Council gate passed. No deployment in this job.'
