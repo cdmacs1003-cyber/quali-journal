@@ -1,0 +1,124 @@
+[
+  {
+    "id": "F13-normal",
+    "adapter": "feedback",
+    "input": {},
+    "expected": {
+      "status": "READY",
+      "queue_ready": true,
+      "errors": []
+    }
+  },
+  {
+    "id": "F13-trace",
+    "adapter": "feedback",
+    "input": {
+      "omit": [
+        "bridge_trace_id"
+      ]
+    },
+    "expected": {
+      "status": "HOLD",
+      "queue_ready": false,
+      "errors": [
+        "HOLD_TRACE_REQUIRED_FOR_FEEDBACK"
+      ]
+    }
+  },
+  {
+    "id": "F13-evidence",
+    "adapter": "feedback",
+    "input": {
+      "set": {
+        "evidence_context": {}
+      }
+    },
+    "expected": {
+      "status": "HOLD",
+      "queue_ready": false,
+      "errors": [
+        "HOLD_EVIDENCE_OR_MISSING_REASON_REQUIRED"
+      ]
+    }
+  },
+  {
+    "id": "F13-hold-reason",
+    "adapter": "feedback",
+    "input": {
+      "set": {
+        "answer_status": "HOLD"
+      }
+    },
+    "expected": {
+      "status": "HOLD",
+      "queue_ready": false,
+      "errors": [
+        "HOLD_REASON_REQUIRED_FOR_HOLD_STATUS"
+      ]
+    }
+  },
+  {
+    "id": "F13-human",
+    "adapter": "feedback",
+    "input": {
+      "set": {
+        "feedback_policy.human_review_required": false
+      }
+    },
+    "expected": {
+      "status": "HOLD",
+      "queue_ready": false,
+      "errors": [
+        "HOLD_HUMAN_REVIEW_REQUIRED"
+      ]
+    }
+  },
+  {
+    "id": "F13-promotion",
+    "adapter": "feedback",
+    "input": {
+      "set": {
+        "feedback_policy.automation_may_promote_to_library": true
+      }
+    },
+    "expected": {
+      "status": "HOLD",
+      "queue_ready": false,
+      "errors": [
+        "HOLD_AUTOMATION_LIBRARY_PROMOTION_BLOCK_REQUIRED"
+      ]
+    }
+  },
+  {
+    "id": "F13-missing-version",
+    "adapter": "feedback",
+    "input": {
+      "omit": [
+        "schema_version"
+      ]
+    },
+    "expected": {
+      "status": "INVALID",
+      "queue_ready": false,
+      "errors": [
+        "schema_version is required"
+      ]
+    }
+  },
+  {
+    "id": "F13-answer",
+    "adapter": "feedback",
+    "input": {
+      "set": {
+        "feedback_policy.raw_answer_stored": true
+      }
+    },
+    "expected": {
+      "status": "HOLD",
+      "queue_ready": false,
+      "errors": [
+        "HOLD_RAW_ANSWER_STORAGE_BLOCK_REQUIRED"
+      ]
+    }
+  }
+]
