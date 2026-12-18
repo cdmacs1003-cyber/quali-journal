@@ -1,0 +1,102 @@
+name: Council 67 · 가상 오류 판본 시험 (배포 없음)
+run-name: Council 67 · ${{ github.event.head_commit.message }}
+
+on:
+  push:
+    branches: ['ci/council-synthetic-67-20261218']
+
+permissions:
+  contents: read
+
+jobs:
+  check:
+    name: 자동 등록과 전수검사
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    outputs:
+      stage: ${{ steps.proof.outputs.stage }}
+      exit_code: ${{ steps.proof.outputs.exit_code }}
+      verdict: ${{ steps.proof.outputs.verdict }}
+      matched: ${{ steps.proof.outputs.matched }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - name: Compare every result and validate the edition
+        id: proof
+        env:
+          QLIB_COUNCIL_BASE: ${{ github.event.before }}
+          PROOF_HOST: ${{ runner.environment }}
+        run: python -I -B -X utf8 tools/council_quality/trial67.py
+
+  admission:
+    name: Deployment admission
+    needs: check
+    if: needs.check.outputs.exit_code == '0' && needs.check.outputs.verdict == 'PASS'
+    runs-on: ubuntu-latest
+    timeout-minutes: 3
+    permissions: {}
+    outputs:
+      admitted: ${{ steps.pass.outputs.admitted }}
+    steps:
+      - name: Allow the dependent job only after a clean check
+        id: pass
+        env:
+          VERDICT: ${{ needs.check.outputs.verdict }}
+        run: |
+          test "$VERDICT" = PASS
+          echo 'admitted=true' >> "$GITHUB_OUTPUT"
+          echo 'Council gate passed. No deployment in this job.'
+
+  downstream:
+    name: 모의 후속 작업
+    needs: admission
+    if: needs.admission.outputs.admitted == 'true'
+    permissions: {}
+    runs-on: ubuntu-latest
+    timeout-minutes: 2
+    steps:
+      - run: echo 'Simulated downstream only. No deployment.'
+
+  judge:
+    name: 판본별 차단 확인
+    needs: [check, admission, downstream]
+    if: always()
+    permissions: {}
+    runs-on: ubuntu-latest
+    timeout-minutes: 2
+    steps:
+      - name: Reject missing evidence and any wrong admission
+        shell: bash
+        env:
+          RESULTS: ${{ toJSON(needs) }}
+        run: |
+          python3 -I -B - <<'PY'
+          import json, os
+          jobs = json.loads(os.environ["RESULTS"])
+          check = jobs["check"]
+          admission = jobs["admission"]
+          result = check["outputs"]
+          stage = result["stage"]
+          label, code, verdict, matched, downstream = {
+              "register": ("자동 등록 후 최초 검출", "3", "FAIL", "66", "skipped"),
+              "fixed": ("수정 후 전수검사", "0", "PASS", "67", "success"),
+              "recurred": ("다음 판본 재발", "3", "FAIL", "66", "skipped"),
+          }[stage]
+          ok = (check["result"] == "success" and result["exit_code"] == code
+                and result["verdict"] == verdict and result["matched"] == matched
+                and admission["result"] == downstream
+                and admission["outputs"].get("admitted", "") == ("true" if code == "0" else "")
+                and jobs["downstream"]["result"] == downstream)
+          if not ok:
+              raise SystemExit("Missing evidence, wrong result or incorrect downstream execution")
+          decision = "모의 후속 작업 실행" if code == "0" else "모의 후속 작업 차단"
+          line = f"✅ {label} 시험 통과 · {verdict} {code} · {matched}/67 일치 · {decision}"
+          print(line)
+          with open(os.environ["GITHUB_STEP_SUMMARY"], "a", encoding="utf-8") as out:
+              print(line, file=out)
+          PY
