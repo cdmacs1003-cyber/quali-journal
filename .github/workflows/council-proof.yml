@@ -1,4 +1,4 @@
-name: Council no-deploy acceptance
+name: Council 배포 차단 시험 (운영 배포 없음)
 
 on:
   pull_request:
@@ -9,25 +9,25 @@ permissions:
 
 jobs:
   clean:
-    name: Clean control
+    name: 정상판 · 모의 진입 허용 기대
     uses: ./.github/workflows/council-gate.yml
   recurrence:
-    name: Recurrence
+    name: 오류 재발 · 차단 기대
     uses: ./.github/workflows/council-gate.yml
     with:
       sample: recurrence
   omission:
-    name: Execution omitted
+    name: 실행 누락 · 차단 기대
     uses: ./.github/workflows/council-gate.yml
     with:
       sample: omission
   removed:
-    name: Registration removed
+    name: 등록 삭제 · 차단 기대
     uses: ./.github/workflows/council-gate.yml
     with:
       sample: removed
   deploy_clean:
-    name: Deploy condition (clean, no cloud access)
+    name: 정상판 모의 후속 작업
     needs: clean
     if: needs.clean.result == 'success' && needs.clean.outputs.admitted == 'true'
     runs-on: ubuntu-latest
@@ -36,7 +36,7 @@ jobs:
     steps:
       - run: echo 'Passed the deployment condition. No cloud action.'
   deploy_recurrence:
-    name: Deploy condition (recurrence, no cloud access)
+    name: 오류 재발 모의 후속 작업 (건너뛰기 기대)
     needs: recurrence
     if: needs.recurrence.result == 'success' && needs.recurrence.outputs.admitted == 'true'
     runs-on: ubuntu-latest
@@ -45,7 +45,7 @@ jobs:
     steps:
       - run: echo 'Passed the deployment condition. No cloud action.'
   deploy_omission:
-    name: Deploy condition (omission, no cloud access)
+    name: 실행 누락 모의 후속 작업 (건너뛰기 기대)
     needs: omission
     if: needs.omission.result == 'success' && needs.omission.outputs.admitted == 'true'
     runs-on: ubuntu-latest
@@ -54,7 +54,7 @@ jobs:
     steps:
       - run: echo 'Passed the deployment condition. No cloud action.'
   deploy_removed:
-    name: Deploy condition (removed, no cloud access)
+    name: 등록 삭제 모의 후속 작업 (건너뛰기 기대)
     needs: removed
     if: needs.removed.result == 'success' && needs.removed.outputs.admitted == 'true'
     runs-on: ubuntu-latest
@@ -63,7 +63,7 @@ jobs:
     steps:
       - run: echo 'Passed the deployment condition. No cloud action.'
   attest:
-    name: Verify all four outcomes without deploying
+    name: 4건 종합 판정 · 정상 1건과 차단 3건 확인
     needs: [clean, recurrence, omission, removed, deploy_clean, deploy_recurrence, deploy_omission, deploy_removed]
     if: always()
     runs-on: ubuntu-latest
@@ -77,20 +77,44 @@ jobs:
           python3 -I -B - <<'PY'
           import json, os
           results = json.loads(os.environ["RESULTS"])
-          expected = {"clean": ("0", "PASS"), "recurrence": ("3", "FAIL"),
-                      "omission": ("2", "HOLD"), "removed": ("2", "HOLD")}
-          for name, outcome in expected.items():
-              job = results[name]
-              outputs = job["outputs"]
-              actual = (outputs["exit_code"], outputs["verdict"])
-              admitted = outputs.get("admitted") == "true"
-              downstream = results["deploy_" + name]["result"]
-              print(name, *actual, "admitted", admitted, "downstream", downstream, flush=True)
-              if job["result"] != "success" or actual != outcome:
-                  raise SystemExit("Missing or unexpected result")
-              if admitted != (name == "clean"):
-                  raise SystemExit("Incorrect gate outcome")
-              if downstream != ("success" if name == "clean" else "skipped"):
-                  raise SystemExit("Deployment condition did not enforce the gate")
-          print("One clean admission, three blocked admissions. No deployment action requested.")
+          expected = {
+              "clean": ("정상판", "0", "PASS"),
+              "recurrence": ("오류 재발", "3", "FAIL"),
+              "omission": ("실행 누락", "2", "HOLD"),
+              "removed": ("등록 삭제", "2", "HOLD"),
+          }
+          rows, errors = [], []
+          for name, (label, code, verdict) in expected.items():
+              job = results.get(name, {})
+              outputs = job.get("outputs") or {}
+              actual = (outputs.get("exit_code"), outputs.get("verdict"))
+              admission = outputs.get("admitted", "")
+              downstream = results.get("deploy_" + name, {}).get("result")
+              allowed = name == "clean"
+              correct = (job.get("result") == "success" and actual == (code, verdict)
+                         and (admission == "true" if allowed else admission in ("", "false"))
+                         and downstream == ("success" if allowed else "skipped"))
+              observed = {"success": "실행", "skipped": "건너뜀", "failure": "실패",
+                          "cancelled": "취소"}.get(downstream, "결과 없음")
+              # Only fixed strings go into Markdown, even for a broken producer.
+              raw = {"0": "PASS 0", "3": "FAIL 3", "2": "HOLD 2"}.get(actual[0], "")
+              if not raw or raw.split()[0] != actual[1]:
+                  raw = "판정 누락 또는 불일치"
+              result = "✅ 정상 통과" if allowed else "✅ 차단 확인"
+              if not correct:
+                  result = "❌ 시험 실패"
+                  errors.append(label)
+                  print(f"::error::{label} 시험의 검사값 또는 후속 작업 결과가 예상과 다릅니다.")
+              rows.append(f"| {label} | {verdict} {code} | {raw} | {observed} | {result} |")
+          title = ("❌ 확인 필요 · " + ", ".join(errors)) if errors else "✅ 4건 통과 · 정상 1건, 차단 3건"
+          lines = ["## Council 배포 차단 시험", "", "**" + title + "**", "",
+                   "운영 배포는 실행하지 않습니다. 결함을 넣은 시험은 예상한 사유로 차단돼야 통과합니다.", "",
+                   "| 시험 | 기대값 | 검사기 반환값 | 모의 후속 작업 | 시험 판정 |",
+                   "|---|---|---|---|---|", *rows]
+          summary = "\n".join(lines)
+          print(summary)
+          with open(os.environ["GITHUB_STEP_SUMMARY"], "a", encoding="utf-8") as target:
+              print(summary, file=target)
+          if errors:
+              raise SystemExit(1)
           PY

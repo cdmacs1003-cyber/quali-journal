@@ -24,12 +24,22 @@ TARGETS = {"feedback": [F13, FIXTURE], "receipt": [REFERENCE],
 # Extensions are code-reviewed changes here, never imports requested by a finding.
 EVIDENCE = {
     "EVIDENCE-long-path": "test_nested_receipt_can_be_written_and_cleaned",
+    "EVIDENCE-ssot-git-error": "test_ssot_git_error",
+    "EVIDENCE-ssot-manual": "test_ssot_manual",
+    "EVIDENCE-ssot-omission": "test_ssot_omission",
+    "EVIDENCE-ssot-partial": "test_ssot_partial",
+    "EVIDENCE-ssot-pr": "test_ssot_pr",
+    "EVIDENCE-ssot-workflow": "test_ssot_workflow",
     "EVIDENCE-unlinked": "test_unlinked_case_is_never_silently_ignored",
     "EVIDENCE-missing-repro": "test_changed_original_reproduction_cannot_be_green",
     "EVIDENCE-changed-answer": "test_changed_reply_cannot_close_an_open_finding",
 }
 TARGETS["integrity"] = ["tools/council_quality/" + n for n in
                         ("intake.py", "ledger.py", "engine.py", "adapters.py", "selftest.py")]
+
+TARGETS["integrity"] += [".github/workflows/ssot-check.yml",
+                         "tools/council_quality/ssot_diff.py",
+                         "tools/council_quality/test_ssot_diff.py"]
 
 
 def subject(root, filename, name):

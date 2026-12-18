@@ -9,6 +9,7 @@ from unittest.mock import patch
 sys.dont_write_bytecode = True
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from runtime import runtime, HERE, ROOT
+from test_ssot_diff import SSOTTests
 
 EXAMPLE = dict(id="F13-policy-replay", adapter="feedback",
                input={"set": {"feedback_policy.feedback_text_policy": "unknown"}},
@@ -272,7 +273,8 @@ def evidence_check(name):
     configure(LAB / "tmp")
     if name not in EVIDENCE.values():
         raise ValueError("UNKNOWN_EVIDENCE_CASE")
-    report = RoundTests(name).run()
+    suite = SSOTTests if name.startswith("test_ssot_") else RoundTests
+    report = suite(name).run()
     if report.testsRun != 1 or report.skipped or report.errors or report.expectedFailures:
         raise ValueError("INCOMPLETE_EVIDENCE_TEST")
     return "PASS" if report.wasSuccessful() else "FAIL"

@@ -12,7 +12,7 @@ from runtime import HERE, ROOT, need
 BASE = "f86044a154b0b16785c5480e4e253375ee96862b327c2bce92ccdbaf9e4ab283"
 GENESIS = {"n": 1, "previous": None, "format": 1, "baseline": BASE}
 CHECKS = HERE / "checks.json"
-RULES = "fc36e1c3d5e79de21bea9e4d3763926e5f932173adc4779e402cf8a20c313b69"
+RULES = "e20ccc8dc5acf5ce190503286366aad9ee811490ec009229250be8b493224a64"
 HEX = re.compile("[0-9a-f]{64}")
 
 

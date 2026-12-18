@@ -4,16 +4,25 @@ on:
   pull_request:
   workflow_dispatch:
 
+permissions:
+  contents: read
+  pull-requests: read
+
 jobs:
   guard:
     runs-on: ubuntu-latest
+    timeout-minutes: 8
+    env:
+      PR_BASE_SHA: ${{ github.event.pull_request.base.sha }}
     steps:
       - name: Checkout
         uses: actions/checkout@v4
         with:
           fetch-depth: 0
+          persist-credentials: false
 
       - name: SSOT – L3 B-canary workflow must exist and use stdreviews smoke script
+        id: structure
         shell: pwsh
         run: |
           $ErrorActionPreference = "Stop"
@@ -43,71 +52,51 @@ jobs:
 
           Write-Host "SSOT: L3 B-canary workflow structure OK."
 
-      - name: Detect changed files
+      - name: Detect changed files at the pinned revision
         id: changes
-        run: |
-          set -e
-          BASE="${{ github.base_ref }}"
-          echo "Base ref: $BASE"
-          git fetch origin "$BASE" --depth=1
-          CHANGED_FILES=$(git diff --name-only "origin/$BASE"...HEAD || true)
-          echo "Changed files:"
-          echo "$CHANGED_FILES"
-          {
-            echo "files<<EOF"
-            echo "$CHANGED_FILES"
-            echo "EOF"
-          } >> "$GITHUB_OUTPUT"
+        run: python3 -I -B tools/council_quality/ssot_diff.py detect
 
-      
+      - name: Verify comparison against both Git trees
+        id: verified
+        env:
+          DIFF_OUTCOME: ${{ steps.changes.outcome }}
+          DIFF_RECEIPT: ${{ steps.changes.outputs.receipt }}
+        run: python3 -I -B tools/council_quality/ssot_diff.py verify
+
       - name: Guard SSOT docs with label
+        id: docs
         env:
           GH_TOKEN: ${{ github.token }}
+          DOCS_CHANGED: ${{ steps.verified.outputs.docs }}
+          PR_NUMBER: ${{ github.event.pull_request.number }}
         run: |
-          set -e
-          CHANGED_FILES="${{ steps.changes.outputs.files }}"
-          echo "CHANGED_FILES:"
-          echo "$CHANGED_FILES"
-          SSOT_DOC_CHANGED=$(echo "$CHANGED_FILES" | grep -E 'SSOT_.*\.md|Admin_DoD_.*\.md' || true)
-
-
-          if [ -n "$SSOT_DOC_CHANGED" ]; then
-            echo "SSOT 문서 변경 감지:"
-            echo "$SSOT_DOC_CHANGED"
-
-            PR_NUMBER=$(echo "${{ github.event.pull_request.number }}" )
-            if [ -z "$PR_NUMBER" ]; then
-              echo "::error ::PR 번호를 찾을 수 없습니다."
-              exit 1
-            fi
-
-            LABELS_JSON=$(gh api repos/${{ github.repository }}/issues/$PR_NUMBER/labels)
-            echo "LABELS_JSON:"
-            echo "$LABELS_JSON"
-
-            if echo "$LABELS_JSON" | grep -Eq '"name"[[:space:]]*:[[:space:]]*"ssot-change"'; then
-              echo "라벨 'ssot-change' 를 찾았습니다. 통과합니다."
-            else
-              echo "::error ::SSOT 파일이 변경되었지만 'ssot-change' 라벨이 없습니다."
-              exit 1
-            fi
-          else
+          set -euo pipefail
+          if [[ "$DOCS_CHANGED" == false ]]; then
             echo "SSOT 문서 변경 없음"
+            exit 0
+          fi
+          if [[ "$DOCS_CHANGED" != true || ! "$PR_NUMBER" =~ ^[1-9][0-9]*$ ]]; then
+            echo "::error::SSOT 비교 결과 또는 PR 번호를 확인할 수 없습니다."
+            exit 1
+          fi
+          labels=$(gh api "repos/$GITHUB_REPOSITORY/issues/$PR_NUMBER/labels" --paginate --jq 'any(.[]; .name == "ssot-change")')
+          if ! grep -Fxq 'true' <<< "$labels"; then
+            echo "::error::SSOT 파일 변경에 필요한 ssot-change 라벨이 없습니다."
+            exit 1
           fi
 
       - name: Validate ci-deploy-prod.yml against DoD 12.4
+        id: deploy
+        env:
+          DEPLOY_CHANGED: ${{ steps.verified.outputs.deploy }}
         run: |
-          set -e
-          CHANGED_FILES="${{ steps.changes.outputs.files }}"
+          set -euo pipefail
           FILE=".github/workflows/ci-deploy-prod.yml"
-
-          echo "Changed files:"
-          echo "$CHANGED_FILES"
-
-          if ! echo "$CHANGED_FILES" | grep -q "$FILE"; then
-            echo "ci-deploy-prod.yml 이 변경되지 않았습니다. 검증을 건너뜁니다."
+          if [[ "$DEPLOY_CHANGED" == false ]]; then
+            echo "ci-deploy-prod.yml 변경 없음"
             exit 0
           fi
+          test "$DEPLOY_CHANGED" = true
 
           echo "ci-deploy-prod.yml 변경 감지, DoD 검증을 수행합니다."
 
@@ -165,3 +154,18 @@ jobs:
           fi
 
           echo "ci-deploy-prod.yml DoD 검증 통과"
+
+      - name: Replay manual comparison and blocked cases
+        id: replay
+        run: python3 -I -B tools/council_quality/test_ssot_diff.py -v
+
+      - name: Require every SSOT step
+        if: always()
+        env:
+          COMPLETE: ${{ steps.structure.outcome == 'success' && steps.changes.outcome == 'success' && steps.verified.outcome == 'success' && steps.verified.outputs.verified == 'true' && steps.docs.outcome == 'success' && steps.deploy.outcome == 'success' && steps.replay.outcome == 'success' }}
+        run: |
+          if [[ "$COMPLETE" != true ]]; then
+            echo "::error::필수 파일 비교 또는 후속 검사가 누락되거나 실패했습니다."
+            exit 1
+          fi
+          echo "### SSOT 파일 비교 통과 · 두 Git 트리 대조 완료" >> "$GITHUB_STEP_SUMMARY"
