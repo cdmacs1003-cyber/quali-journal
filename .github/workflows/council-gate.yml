@@ -85,8 +85,8 @@ jobs:
                   raise SystemExit("Incomplete coverage or wrong checkout")
           if code == 0 and (data["failed"] or data["matched_count"] != data["required_count"]):
               raise SystemExit("Clean checkout failed")
-          if code == 3 and reason not in data["failed"]:
-              raise SystemExit("Recurrence was not detected")
+          if code == 3 and data["failed"] != [reason]:
+              raise SystemExit("Recurrence must fail only the injected case")
           if code == 2 and data.get("issue") != reason:
               raise SystemExit("Unexpected hold reason")
           print("Verified", sample, code, status, reason)
