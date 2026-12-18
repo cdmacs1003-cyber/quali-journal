@@ -1,5 +1,5 @@
-name: Council 경보 시험 · 차단 누락 (배포 없음)
-run-name: '의도한 실패 · 차단 누락 · EVIDENCE-council-missed-block'
+name: Council 경보 시험 · 검사 결과 누락 (배포 없음)
+run-name: '의도한 실패 · 검사 결과 누락 · EVIDENCE-council-missing-result'
 
 on:
   push:
@@ -43,7 +43,7 @@ jobs:
           source = path.read_text(encoding='utf-8')
           anchor = '              observed = {"success":'
           assert source.count(anchor) == 1
-          fault = '              if name == "recurrence" and admission == "true" and downstream == "success": correct = True'
+          fault = '              if name == "recurrence" and not outputs and downstream == "skipped": correct = True'
           changed = source.replace(anchor, fault + '\n' + anchor)
           path.write_bytes(changed.encode('utf-8'))
           PY
