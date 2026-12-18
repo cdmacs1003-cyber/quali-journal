@@ -18,6 +18,7 @@
   "EVIDENCE-ssot-workflow": {"adapter": "integrity", "expected": "PASS", "id": "EVIDENCE-ssot-workflow", "input": "test_ssot_workflow"},
   "EVIDENCE-unlinked": {"adapter": "integrity", "expected": "PASS", "id": "EVIDENCE-unlinked", "input": "test_unlinked_case_is_never_silently_ignored"},
   "F13-answer": {"adapter": "feedback", "expected": {"errors": ["HOLD_RAW_ANSWER_STORAGE_BLOCK_REQUIRED"], "queue_ready": false, "status": "HOLD"}, "id": "F13-answer", "input": {"set": {"feedback_policy.raw_answer_stored": true}}},
+  "F13-auto-text-empty": {"adapter": "feedback", "expected": {"errors": ["HOLD_FEEDBACK_TEXT_POLICY_SUMMARY_OR_POINTER_ONLY_REQUIRED"], "queue_ready": false, "status": "HOLD"}, "id": "F13-auto-text-empty", "input": {"set": {"feedback_policy.feedback_text_policy": ""}}},
   "F13-evidence": {"adapter": "feedback", "expected": {"errors": ["HOLD_EVIDENCE_OR_MISSING_REASON_REQUIRED"], "queue_ready": false, "status": "HOLD"}, "id": "F13-evidence", "input": {"set": {"evidence_context": {}}}},
   "F13-hold-reason": {"adapter": "feedback", "expected": {"errors": ["HOLD_REASON_REQUIRED_FOR_HOLD_STATUS"], "queue_ready": false, "status": "HOLD"}, "id": "F13-hold-reason", "input": {"set": {"answer_status": "HOLD"}}},
   "F13-human": {"adapter": "feedback", "expected": {"errors": ["HOLD_HUMAN_REVIEW_REQUIRED"], "queue_ready": false, "status": "HOLD"}, "id": "F13-human", "input": {"set": {"feedback_policy.human_review_required": false}}},
