@@ -1,28 +1,20 @@
-name: Admin Tests (pytest only)
+name: Council 경보 시험 · 차단 누락 (배포 없음)
+run-name: '의도한 실패 · 차단 누락 · EVIDENCE-council-missed-block'
 
 on:
   push:
-    branches: [ main ]
-    paths:
-      - "admin/**"
-      - "tests/**"
-      - "tools/council_quality/**"
-      - "tools/ai_vv6/**"
-      - ".github/workflows/council-gate.yml"
-      - ".github/workflows/council-proof.yml"
-      - ".github/workflows/ci-deploy-prod.yml"
-      - ".github/workflows/ci-test-admin.yml"
-  pull_request:
-    branches: [ main ]
+    branches: ['ci/council-proof-negative-20261218']
+    paths: ['.github/workflows/ci-test-admin.yml']
+
+permissions:
+  contents: read
 
 jobs:
   council-regression:
     runs-on: ubuntu-latest
-    timeout-minutes: 10
-    outputs:
-      admin_scope: ${{ steps.coverage.outputs.admin_scope }}
-    permissions:
-      contents: read
+    timeout-minutes: 5
+    env:
+      QLIB_COUNCIL_BASE: ${{ github.event.before }}
     steps:
       - uses: actions/checkout@v4
         with:
@@ -31,99 +23,39 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: "3.11"
-      - name: Verify all Council checks before proceeding
-        id: coverage
-        env:
-          QLIB_COUNCIL_BASE: ${{ github.event.pull_request.base.sha || github.event.before }}
+      - name: Verify the isolated runner and the unmodified proof
+        shell: bash
         run: |
           set -euo pipefail
-          if [[ -z "$QLIB_COUNCIL_BASE" || "$QLIB_COUNCIL_BASE" =~ ^0+$ ]]; then
-            export QLIB_COUNCIL_BASE="$(git rev-parse HEAD^)"
-          fi
-          python -I -B -X utf8 tools/council_quality/run.py check --ci
-          # Council covers every main PR. Service tests keep their path filter.
-          scope=true
-          if [ "$GITHUB_EVENT_NAME" = pull_request ]; then
-            if git diff --quiet "$QLIB_COUNCIL_BASE" HEAD -- admin/ tests/ tools/council_quality/ tools/ai_vv6/ .github/workflows/council-gate.yml .github/workflows/council-proof.yml .github/workflows/ci-deploy-prod.yml .github/workflows/ci-test-admin.yml; then
-              scope=false
-            else
-              diff_status=$?
-              if [ "$diff_status" != 1 ]; then
-                exit "$diff_status"
-              fi
-            fi
-          fi
-          echo "admin_scope=$scope" >> "$GITHUB_OUTPUT"
-          echo "QLIB_COUNCIL_BASE=$QLIB_COUNCIL_BASE" >> "$GITHUB_ENV"
-      - name: Run the F13 contract and Council discovery tests
+          test "$GITHUB_REF" = 'refs/heads/ci/council-proof-negative-20261218'
+          test "$(git rev-parse HEAD^)" = "$QLIB_COUNCIL_BASE"
+          test "$(git hash-object .github/workflows/council-proof.yml)" = 'e49de87a78aa663f9c430999fdafaee38301685b'
+          test "$(git diff --name-only fae8cd71c33d7879023fcb5d9c7ec3f4c425e18a HEAD)" = '.github/workflows/ci-test-admin.yml'
+          echo "Checkout $(git rev-parse HEAD) and baseline $QLIB_COUNCIL_BASE"
+          python -I -B -X utf8 tools/council_quality/test_council_proof.py -v
+      - name: Simulate one incorrect verdict on this disposable runner
+        shell: bash
         run: |
-          python -m pip install --disable-pip-version-check pytest
-          python -m pytest -q admin/tests/test_f13_feedback_queue_contract.py admin/tests/test_ai_vv6_council.py
-      - name: Exercise registration and reappearance in isolated copies
-        run: python -I -B -X utf8 tools/council_quality/selftest.py --ci
-
-  test-admin:
-    needs: council-regression
-    if: needs.council-regression.outputs.admin_scope == 'true'
-    runs-on: ubuntu-latest
-
-    permissions:
-      contents: read
-
-    env:
-      # 테스트에서 사용하는 ADMIN_TOKEN 값
-      # GitHub 리포지토리 Settings → Secrets and variables → Actions 에
-      # ADMIN_TOKEN (또는 동일 이름) 시크릿이 있다고 가정
-      ADMIN_TOKEN: ${{ secrets.ADMIN_TOKEN }}
-
-    steps:
-      - name: Checkout repo
-        uses: actions/checkout@v4
-
-      - name: Set up Python
-        uses: actions/setup-python@v5
-        with:
-          python-version: "3.11"
-
-      - name: Install admin dependencies
-        working-directory: admin
-        run: |
-          python -m pip install --upgrade pip
-          pip install -r requirements.txt
-          pip install pytest
-          pip install httpx
-
-      - name: Install pytest for admin tests
-        working-directory: admin
-        run: |
-          python -m pip install pytest
-
-
-      - name: Run admin smoke tests (/api/report, /api/archive)
-        working-directory: admin
-        run: |
-          python - << 'PY'
-          from tests.test_report_archive_smoke import (
-              test_report_smoke,
-              test_archive_smoke_from_report,
-          )
-
-          # pytest 없이도 동일한 스모크 테스트를 수행한다.
-          # AssertionError 발생 시 프로세스가 1로 종료되어 워크플로가 실패 처리됨.
-          test_report_smoke()
-          test_archive_smoke_from_report()
+          set -euo pipefail
+          python -I -B -X utf8 - <<'PY'
+          from pathlib import Path
+          path = Path('.github/workflows/council-proof.yml')
+          source = path.read_text(encoding='utf-8')
+          anchor = '              observed = {"success":'
+          assert source.count(anchor) == 1
+          fault = '              if name == "recurrence" and admission == "true" and downstream == "success": correct = True'
+          changed = source.replace(anchor, fault + '\n' + anchor)
+          path.write_bytes(changed.encode('utf-8'))
           PY
+          test "$(git diff --name-only)" = '.github/workflows/council-proof.yml'
+          echo "Disposable proof $(git hash-object .github/workflows/council-proof.yml)"
+      - name: Run all registered checks with the real Council exit status
+        run: python -I -B -X utf8 tools/council_quality/run.py check --ci
 
-      - name: Run quick tools tests (pytest only)
-        working-directory: admin
-        run: |
-          # Quick Tools B안 로직 검증용 pytest
-          # 위치: admin/tests/test_tools_quick.py
-          python -m pytest -q tests/test_tools_quick.py
-
-      - name: Run standards reviews A1 state-machine test
-        working-directory: admin
-        run: |
-          # 표준 리뷰 A1 Gate 상태머신 검증용 pytest
-          # 위치: admin/tests/test_standards_reviews_a1_state_machine.py
-          python -m pytest -q tests/test_standards_reviews_a1_state_machine.py -vv
+  mock-only:
+    needs: council-regression
+    runs-on: ubuntu-latest
+    timeout-minutes: 1
+    permissions: {}
+    steps:
+      - run: echo 'Unexpected admission. No deployment.'
