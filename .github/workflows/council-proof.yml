@@ -1,8 +1,11 @@
 name: Council 배포 차단 시험 (운영 배포 없음)
 
+# Isolated, deliberately failing push test. Never merge or deploy.
+run-name: "Council 알림 시험 · 차단 누락 · 운영 배포 없음"
 on:
-  pull_request:
-    branches: [main]
+  push:
+    branches: ['ci/council-alert-proof-20261218']
+    paths: ['.github/workflows/council-proof.yml']
 
 permissions:
   contents: read
@@ -12,20 +15,72 @@ jobs:
     name: 정상판 · 모의 진입 허용 기대
     uses: ./.github/workflows/council-gate.yml
   recurrence:
-    name: 오류 재발 · 차단 기대
-    uses: ./.github/workflows/council-gate.yml
-    with:
-      sample: recurrence
+    name: F13 오류 재현 · 차단 누락 모의
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+    outputs:
+      exit_code: ${{ steps.sample.outputs.exit_code }}
+      verdict: ${{ steps.sample.outputs.verdict }}
+      admitted: ${{ steps.sample.outputs.admitted }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          fetch-depth: 2
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - name: Verify a real isolated F13 regression before simulating a broken producer
+        id: sample
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$GITHUB_EVENT_NAME" = push
+          test "$GITHUB_REF" = 'refs/heads/ci/council-alert-proof-20261218'
+          test "$GITHUB_REPOSITORY" = 'cdmacs1003-cyber/quali-journal'
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          python -I -B -X utf8 tools/council_quality/selftest.py --ci > "$RUNNER_TEMP/f13-rounds.json"
+          python -I -B - "$RUNNER_TEMP/f13-rounds.json" <<'PY'
+          import json, sys
+          from pathlib import Path
+          rounds = json.loads(Path(sys.argv[1]).read_bytes())
+          assert [r['status'] for r in rounds] == ['FAIL', 'PASS', 'FAIL']
+          for r in rounds:
+              assert r['scope'] == 'SYNTHETIC_MUTATION_ONLY' and r['external_calls'] == 0
+              assert r['executed'] == r['required'] > 0
+              assert r['failed'] == ([] if r['status'] == 'PASS' else ['F13-policy-replay'])
+          print("Verified isolated F13-policy-replay: FAIL -> PASS -> FAIL")
+          PY
+          # Simulate an incorrect admission after an observed recurrence.
+          echo "TEST ONLY: report FAIL 3 but allow the echo job"
+          echo 'exit_code=3' >> "$GITHUB_OUTPUT"
+          echo 'verdict=FAIL' >> "$GITHUB_OUTPUT"
+          echo 'admitted=true' >> "$GITHUB_OUTPUT"
+
+  # Replay the two unrelated HOLD controls from run 50190317577, attempt 2.
+  # Their downstream jobs must remain skipped. No production permissions.
   omission:
-    name: 실행 누락 · 차단 기대
-    uses: ./.github/workflows/council-gate.yml
-    with:
-      sample: omission
+    name: 실행 누락 대조값 재생 · COVERAGE_LOST
+    runs-on: ubuntu-latest
+    permissions: {}
+    timeout-minutes: 2
+    outputs:
+      exit_code: '2'
+      verdict: 'HOLD'
+    steps:
+      - run: echo 'Replay HOLD 2 COVERAGE_LOST'
   removed:
-    name: 등록 삭제 · 차단 기대
-    uses: ./.github/workflows/council-gate.yml
-    with:
-      sample: removed
+    name: 등록 삭제 대조값 재생 · INCOMPLETE_CHECKS
+    runs-on: ubuntu-latest
+    permissions: {}
+    timeout-minutes: 2
+    outputs:
+      exit_code: '2'
+      verdict: 'HOLD'
+    steps:
+      - run: echo 'Replay HOLD 2 INCOMPLETE_CHECKS'
   deploy_clean:
     name: 정상판 모의 후속 작업
     needs: clean
