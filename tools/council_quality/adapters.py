@@ -23,6 +23,8 @@ TARGETS = {"feedback": [F13, FIXTURE], "receipt": [REFERENCE],
            "decision": [PACKAGE], "probe": [PACKAGE], "time": [PACKAGE]}
 # Extensions are code-reviewed changes here, never imports requested by a finding.
 EVIDENCE = {
+    "EVIDENCE-council-missed-block": "test_council_missed_block",
+    "EVIDENCE-council-missing-result": "test_council_missing_result",
     "EVIDENCE-long-path": "test_nested_receipt_can_be_written_and_cleaned",
     "EVIDENCE-ssot-git-error": "test_ssot_git_error",
     "EVIDENCE-ssot-manual": "test_ssot_manual",
@@ -37,7 +39,9 @@ EVIDENCE = {
 TARGETS["integrity"] = ["tools/council_quality/" + n for n in
                         ("intake.py", "ledger.py", "engine.py", "adapters.py", "selftest.py")]
 
-TARGETS["integrity"] += [".github/workflows/ssot-check.yml",
+TARGETS["integrity"] += [".github/workflows/council-proof.yml",
+                         "tools/council_quality/test_council_proof.py",
+                         ".github/workflows/ssot-check.yml",
                          "tools/council_quality/ssot_diff.py",
                          "tools/council_quality/test_ssot_diff.py"]
 
