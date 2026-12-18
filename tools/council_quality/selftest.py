@@ -19,7 +19,69 @@ EXAMPLE = dict(id="F13-policy-replay", adapter="feedback",
 EVENTS = []
 
 
+# Immutable F13 reference from quali-journal d951498. Only the round-trip
+# experiments use it. Suite's normal product checks still use the checkout.
+CONTROL_SHA256 = "8691c7c022b6ed50ae51d761a8deb38318dc52533498da6862d845e7ce9bfb75"
+GUARD = b'if feedback_text_policy != "summary_or_pointer_only":'
+
+
+def reference_contract(checkout):
+    from adapters import CONTROL
+    from quality.files import child, sha
+    from runtime import need
+    data = read(child(checkout, CONTROL)).replace(b"\r\n", b"\n")
+    need(sha(data) == CONTROL_SHA256 and data.count(GUARD) == 1, "F13_CONTROL_CHANGED")
+    return data
+
+
+def copy_subjects(checkout, destination, product):
+    for filename in {n for names in TARGETS.values() for n in names}:
+        dest = destination / filename
+        dest.parent.mkdir(parents=True, exist_ok=True)
+        write_new(dest, product if filename == F13 else read(checkout / filename))
+
+
+class ControlIsolationTests(unittest.TestCase):
+    checkout = ROOT
+
+    def test_round_controls_ignore_candidate_fault(self):
+        """The empty-string defect belongs to the candidate, never its controls."""
+        from adapters import EVIDENCE, automatic_case
+        clean = reference_contract(self.checkout)
+        changed = clean.replace(GUARD, b'if feedback_text_policy not in ("summary_or_pointer_only", ""):')
+        cid = "F13-auto-text-empty"
+        normal = next(c for c in plan() if c["id"] == "F13-normal")
+        empty = automatic_case("feedback", cid)
+        probes = {normal["id"]: normal, cid: empty}
+        controls = ("EVIDENCE-changed-answer", "EVIDENCE-long-path",
+                    "EVIDENCE-missing-repro", "EVIDENCE-unlinked")
+        ready = dict(status="READY", queue_ready=True, errors=[])
+        blocked = dict(status="HOLD", queue_ready=False,
+                       errors=["HOLD_FEEDBACK_TEXT_POLICY_SUMMARY_OR_POINTER_ONLY_REQUIRED"])
+        with tempfile.TemporaryDirectory(dir=TEMP) as name:
+            target = Path(name)
+            copy_subjects(self.checkout, target, clean)
+            good = Suite(target).execute(probes)
+            self.assertEqual(good[cid], dict(status="PASS", actual=blocked))
+            self.assertEqual(good["F13-normal"], dict(status="PASS", actual=ready))
+
+            (target / F13).write_bytes(changed)
+            for key in controls:
+                probes[key] = dict(adapter="integrity", id=key, input=EVIDENCE[key], expected="PASS")
+            rows = Suite(target).execute(probes)
+            self.assertEqual(set(rows), set(probes))
+            self.assertEqual(rows[cid], dict(status="FAIL", actual=ready))
+            self.assertEqual(rows["F13-normal"], good["F13-normal"])
+            for key in controls:
+                with self.subTest(control=key):
+                    self.assertEqual(rows[key], dict(status="PASS", actual="PASS"))
+            self.assertEqual(read(target / F13), changed)
+            self.assertEqual(reference_contract(target), clean)
+
+
 class RoundTests(unittest.TestCase):
+    checkout = ROOT
+
     def setUp(self):
         self.root = Path(self.enterContext(tempfile.TemporaryDirectory(dir=TEMP)))
         self.work = self.root / "work"
@@ -29,15 +91,10 @@ class RoundTests(unittest.TestCase):
         for name in ("000001.json", "HEAD.json"):
             data = GENESIS if name.startswith("0") else dict(n=1, tip=digest(GENESIS))
             write_json(self.bank / name, data)
-        for filename in {n for names in TARGETS.values() for n in names}:
-            dest = self.root / filename
-            dest.parent.mkdir(parents=True, exist_ok=True)
-            write_new(dest, read(ROOT / filename))
+        self.good = reference_contract(self.checkout)
+        copy_subjects(self.checkout, self.root, self.good)
         self.product = self.root / F13
-        self.good = read(self.product)
-        old = b'if feedback_text_policy != "summary_or_pointer_only":'
-        self.assertEqual(self.good.count(old), 1)
-        self.bad = self.good.replace(old, b'if False:  # synthetic omission')
+        self.bad = self.good.replace(GUARD, b'if False:  # synthetic omission')
         self.product.write_bytes(self.bad)
         self.run_dir = begin(self.registry(), Suite(self.root), "feedback", "synthetic-v1",
                              simulated=True)
@@ -267,20 +324,25 @@ def configure(temp):
     from quality.simulation import fake_round
 
 
-def evidence_check(name):
+def evidence_check(name, checkout=ROOT):
     # Isolated genesis fixtures never load production journal extensions.
     from quality.observer import LAB
     from adapters import EVIDENCE
     configure(LAB / "tmp")
     if name not in EVIDENCE.values():
         raise ValueError("UNKNOWN_EVIDENCE_CASE")
-    if name.startswith("test_council_"):
+    if name == "test_round_controls_ignore_candidate_fault":
+        suite = ControlIsolationTests
+    elif name.startswith("test_council_"):
         suite = CouncilProofTests
     elif name.startswith("test_ssot_"):
         suite = SSOTTests
     else:
         suite = RoundTests
-    report = suite(name).run()
+    test = suite(name)
+    if isinstance(test, (RoundTests, ControlIsolationTests)):
+        test.checkout = checkout
+    report = test.run()
     if report.testsRun != 1 or report.skipped or report.errors or report.expectedFailures:
         raise ValueError("INCOMPLETE_EVIDENCE_TEST")
     return "PASS" if report.wasSuccessful() else "FAIL"

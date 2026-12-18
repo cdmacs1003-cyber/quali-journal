@@ -5,6 +5,7 @@
   "DUPLICATE": {"adapter": "receipt", "expected": {"steps": [{"added": 0, "code": "DUPLICATE", "position": "p0"}], "stored": []}, "id": "DUPLICATE", "input": {"batches": [[["P", "X", 1, "S", "A"], ["P", "X", 1, "S", "A"]]], "error": "DUPLICATE", "kept": []}},
   "EDIT": {"adapter": "receipt", "expected": {"steps": [{"added": 1, "code": "OK", "position": "p1"}, {"added": 1, "code": "OK", "position": "p2"}], "stored": [["P", "Z", 1, "S", "A"], ["P", "Z", 2, "S", "B"]]}, "id": "EDIT", "input": {"batches": [[["P", "Z", 1, "S", "A"]], [["P", "Z", 2, "S", "B"]]], "kept": [1, 2]}},
   "EVIDENCE-changed-answer": {"adapter": "integrity", "expected": "PASS", "id": "EVIDENCE-changed-answer", "input": "test_changed_reply_cannot_close_an_open_finding"},
+  "EVIDENCE-control-isolation": {"adapter": "integrity", "expected": "PASS", "id": "EVIDENCE-control-isolation", "input": "test_round_controls_ignore_candidate_fault"},
   "EVIDENCE-council-missed-block": {"adapter": "integrity", "expected": "PASS", "id": "EVIDENCE-council-missed-block", "input": "test_council_missed_block"},
   "EVIDENCE-council-missing-result": {"adapter": "integrity", "expected": "PASS", "id": "EVIDENCE-council-missing-result", "input": "test_council_missing_result"},
   "EVIDENCE-long-path": {"adapter": "integrity", "expected": "PASS", "id": "EVIDENCE-long-path", "input": "test_nested_receipt_can_be_written_and_cleaned"},

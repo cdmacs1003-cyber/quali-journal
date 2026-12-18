@@ -22,7 +22,9 @@ PACKAGE = "tools/council_quality/checks.json"
 TARGETS = {"feedback": [F13, FIXTURE], "receipt": [REFERENCE],
            "decision": [PACKAGE], "probe": [PACKAGE], "time": [PACKAGE]}
 # Extensions are code-reviewed changes here, never imports requested by a finding.
+CONTROL = "tools/council_quality/fixtures/f13_control.py"
 EVIDENCE = {
+    "EVIDENCE-control-isolation": "test_round_controls_ignore_candidate_fault",
     "EVIDENCE-council-missed-block": "test_council_missed_block",
     "EVIDENCE-council-missing-result": "test_council_missing_result",
     "EVIDENCE-long-path": "test_nested_receipt_can_be_written_and_cleaned",
@@ -39,7 +41,7 @@ EVIDENCE = {
 TARGETS["integrity"] = ["tools/council_quality/" + n for n in
                         ("intake.py", "ledger.py", "engine.py", "adapters.py", "selftest.py")]
 
-TARGETS["integrity"] += [".github/workflows/council-proof.yml",
+TARGETS["integrity"] += [CONTROL, ".github/workflows/council-proof.yml",
                          "tools/council_quality/test_council_proof.py",
                          ".github/workflows/ssot-check.yml",
                          "tools/council_quality/ssot_diff.py",
@@ -180,7 +182,7 @@ class Suite:
             return {k: val[k] for k in ("status", "queue_ready", "errors")}
         if kind == "integrity":
             from selftest import evidence_check
-            return evidence_check(data)
+            return evidence_check(data, self.root)
         if kind == "receipt":
             from quality import observer
             if kind not in self.modules:

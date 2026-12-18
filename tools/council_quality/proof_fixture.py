@@ -16,11 +16,10 @@ def inject(root, kind):
         needle = '    if feedback_text_policy != "summary_or_pointer_only":'
         if original.count(needle) != 1:
             raise ValueError("unknown product version")
-        # Round-trip evidence tests copy this file into their own clean controls.
-        # Inject only in the primary checkout, never in those independent copies.
-        fault = (f'    if feedback_text_policy == "unknown" and __file__ == {str(path)!r}:\n'
-                 '        feedback_text_policy = "summary_or_pointer_only"\n')
-        changed = original.replace(needle, fault + needle)
+        # Change the actual policy guard. Independent controls must stay green
+        # without checking the file name of the module under test.
+        fault = '    if feedback_text_policy not in ("summary_or_pointer_only", "unknown"):'
+        changed = original.replace(needle, fault)
         expected = "F13-policy-replay"
     elif kind == "omission":
         path = root / "tools/council_quality/adapters.py"
